@@ -1,6 +1,6 @@
 const express = require('express');
 const { getCollection } = require('../config/db');
-const { VALID_BLOOD_GROUPS } = require('./authRoutes');
+const { VALID_BLOOD_GROUPS } = require('../config/constants');
 
 const router = express.Router();
 
@@ -29,7 +29,10 @@ function toPublicDonor(user) {
 router.get('/donors/search', async (req, res, next) => {
   try {
     const { bloodGroup, district, upazila } = req.query;
-    const filter = { status: 'active' };
+    const filter = {
+      status: 'active',
+      bloodGroup: { $in: VALID_BLOOD_GROUPS },
+    };
 
     if (bloodGroup && VALID_BLOOD_GROUPS.includes(bloodGroup)) {
       filter.bloodGroup = bloodGroup;

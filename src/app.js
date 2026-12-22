@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { connectDB, isLocalDbMode } = require('./config/db');
+const { initBetterAuth, getAuthNodeHandler, isGoogleAuthConfigured } = require('./config/auth');
 const { router: authRoutes } = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const donorRoutes = require('./routes/donorRoutes');
@@ -31,16 +32,20 @@ const corsOptions = {
     if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(normalizedOrigin)) {
       return callback(null, true);
     }
+    if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalizedOrigin)) {
+      return callback(null, true);
+    }
     const corsError = new Error('Not allowed by CORS');
     corsError.status = 403;
     return callback(corsError);
   },
   credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['set-auth-token'],
 };
 
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
-app.use(express.json());
 
 app.get('/favicon.ico', (req, res) => res.status(204).end());
 
@@ -58,12 +63,26 @@ async function ensureReady() {
   }
   initPromise = (async () => {
     await connectDB();
+    await initBetterAuth();
   })().catch((err) => {
     initPromise = null;
     throw err;
   });
   return initPromise;
 }
+
+// Mount Better Auth handler BEFORE express.json() so raw request bodies are preserved.
+app.all('/api/auth/*', async (req, res, next) => {
+  try {
+    await ensureReady();
+    const handler = getAuthNodeHandler();
+    return handler(req, res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.use(express.json());
 
 app.use(async (req, res, next) => {
   try {
@@ -78,13 +97,20 @@ app.get('/', (req, res) => {
   res.json({
     service: 'RedPulse – Blood Donation Platform API',
     status: 'running',
+    auth: 'better-auth',
+    googleAuthEnabled: isGoogleAuthConfigured(),
     databaseMode: isLocalDbMode() ? 'local-fallback' : 'mongodb',
     timestamp: new Date().toISOString(),
   });
 });
 
 app.get('/health', (req, res) => {
-  res.json({ ok: true, databaseMode: isLocalDbMode() ? 'local-fallback' : 'mongodb' });
+  res.json({
+    ok: true,
+    auth: 'better-auth',
+    googleAuthEnabled: isGoogleAuthConfigured(),
+    databaseMode: isLocalDbMode() ? 'local-fallback' : 'mongodb',
+  });
 });
 
 app.use(authRoutes);

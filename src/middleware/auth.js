@@ -1,52 +1,30 @@
-const jwt = require('jsonwebtoken');
 const { getCollection } = require('../config/db');
-
-function getJwtSecret() {
-  const secret = (process.env.JWT_SECRET || process.env.ACCESS_TOKEN_SECRET || '').trim();
-  if (!secret) {
-    throw new Error('JWT_SECRET is not configured in server environment variables.');
-  }
-  return secret;
-}
+const { getSessionFromNodeHeaders } = require('../config/auth');
 
 /**
- * Signs a 7-day JWT token containing identity and role claims.
- */
-function signUserToken(user) {
-  return jwt.sign(
-    {
-      userId: user._id ? String(user._id) : undefined,
-      email: user.email,
-      name: user.name || '',
-      role: user.role || 'donor',
-    },
-    getJwtSecret(),
-    { expiresIn: '7d' }
-  );
-}
-
-/**
- * Verifies the Bearer JWT and hydrates fresh role/status from MongoDB.
+ * Verifies the Better Auth session (via cookie or Bearer token)
+ * and hydrates fresh role/status/donor metadata from MongoDB `users`.
  */
 async function verifyToken(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Unauthorized access: authentication token required.' });
-  }
-
-  const token = authHeader.split(' ')[1];
-  if (!token) {
-    return res.status(401).json({ message: 'Unauthorized access: malformed token.' });
-  }
-
   try {
-    const decoded = jwt.verify(token, getJwtSecret());
-    const users = getCollection('users');
-    const dbUser = await users.findOne({ email: String(decoded.email || '').toLowerCase() });
-    if (!dbUser) {
-      return res.status(401).json({ message: 'Unauthorized access: account no longer exists.' });
+    const sessionData = await getSessionFromNodeHeaders(req.headers);
+    if (!sessionData || !sessionData.user?.email) {
+      return res.status(401).json({
+        message: 'Unauthorized access: authentication session or token required.',
+      });
     }
 
+    const users = getCollection('users');
+    const dbUser = await users.findOne({
+      email: String(sessionData.user.email).toLowerCase(),
+    });
+    if (!dbUser) {
+      return res.status(401).json({
+        message: 'Unauthorized access: account no longer exists.',
+      });
+    }
+
+    req.authSession = sessionData.session;
     req.user = {
       _id: String(dbUser._id),
       email: dbUser.email,
@@ -60,10 +38,12 @@ async function verifyToken(req, res, next) {
     };
     next();
   } catch (err) {
-    if (err.message && err.message.includes('JWT_SECRET')) {
+    if (err.message && err.message.includes('BETTER_AUTH_SECRET')) {
       return next(err);
     }
-    return res.status(401).json({ message: 'Unauthorized access: invalid or expired token.' });
+    return res.status(401).json({
+      message: 'Unauthorized access: invalid or expired session.',
+    });
   }
 }
 
@@ -94,7 +74,6 @@ function requireRole(...allowedRoles) {
 }
 
 module.exports = {
-  signUserToken,
   verifyToken,
   verifyActiveUser,
   requireRole,

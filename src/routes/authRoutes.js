@@ -1,13 +1,14 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const { getCollection } = require('../config/db');
-const { signUserToken, verifyToken } = require('../middleware/auth');
+const { VALID_BLOOD_GROUPS } = require('../config/constants');
+const {
+  generateOneTimeTokenFromNodeHeaders,
+  getSessionFromNodeHeaders,
+  isGoogleAuthConfigured,
+} = require('../config/auth');
+const { verifyToken } = require('../middleware/auth');
 
 const router = express.Router();
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const VALID_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-const BCRYPT_SALT_ROUNDS = 10;
 
 function sanitizeUser(user) {
   if (!user) return null;
@@ -16,126 +17,90 @@ function sanitizeUser(user) {
     name: user.name,
     email: user.email,
     avatar: user.avatar || '',
-    bloodGroup: user.bloodGroup,
-    district: user.district,
-    upazila: user.upazila,
+    bloodGroup: user.bloodGroup || '',
+    district: user.district || '',
+    upazila: user.upazila || '',
     role: user.role || 'donor',
     status: user.status || 'active',
     createdAt: user.createdAt,
   };
 }
 
-/**
- * POST /auth/register
- * Registers a new user with default `donor` role and `active` status.
- */
-router.post('/auth/register', async (req, res, next) => {
-  try {
-    const {
-      name,
-      email,
-      avatar,
-      bloodGroup,
-      district,
-      upazila,
-      password,
-      confirm_password: confirmPassword,
-    } = req.body || {};
+function resolveSafeClientOrigin(candidateOrigin) {
+  const fallback = (process.env.CLIENT_URL || 'http://localhost:5174').trim().replace(/\/+$/, '');
+  if (!candidateOrigin || typeof candidateOrigin !== 'string') return fallback;
+  const cleaned = candidateOrigin.trim().replace(/\/+$/, '');
 
-    if (typeof name !== 'string' || name.trim().length < 2) {
-      return res.status(400).json({ message: 'Name must be at least 2 characters.' });
-    }
-    if (typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
-      return res.status(400).json({ message: 'Please provide a valid email address.' });
-    }
-    if (!VALID_BLOOD_GROUPS.includes(bloodGroup)) {
-      return res.status(400).json({ message: 'Please select a valid blood group.' });
-    }
-    if (typeof district !== 'string' || !district.trim()) {
-      return res.status(400).json({ message: 'District is required.' });
-    }
-    if (typeof upazila !== 'string' || !upazila.trim()) {
-      return res.status(400).json({ message: 'Upazila is required.' });
-    }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ message: 'Password must be at least 6 characters long.' });
-    }
-    if (confirmPassword !== undefined && password !== confirmPassword) {
-      return res.status(400).json({ message: 'Passwords do not match.' });
-    }
+  const configured = [process.env.CLIENT_URL, process.env.ALLOWED_ORIGINS]
+    .filter(Boolean)
+    .flatMap((entry) => entry.split(','))
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const users = getCollection('users');
-    const existing = await users.findOne({ email: normalizedEmail });
-    if (existing) {
-      return res.status(409).json({ message: 'An account with this email already exists.' });
-    }
+  if (configured.includes(cleaned)) return cleaned;
+  if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(cleaned)) return cleaned;
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(cleaned)) return cleaned;
+  return fallback;
+}
 
-    const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
-    const newUser = {
-      name: name.trim(),
-      email: normalizedEmail,
-      avatar: typeof avatar === 'string' ? avatar.trim() : '',
-      bloodGroup,
-      district: district.trim(),
-      upazila: upazila.trim(),
-      role: 'donor',
-      status: 'active',
-      passwordHash,
-      createdAt: new Date(),
-    };
-
-    const result = await users.insertOne(newUser);
-    res.status(201).json({
-      message: 'Registration successful! Please log in to continue.',
-      user: sanitizeUser({ ...newUser, _id: result.insertedId }),
-    });
-  } catch (err) {
-    if (err && err.code === 11000) {
-      return res.status(409).json({ message: 'An account with this email already exists.' });
-    }
-    next(err);
+function resolveSafeNextPath(nextPath) {
+  if (typeof nextPath !== 'string' || !nextPath.startsWith('/') || nextPath.startsWith('//')) {
+    return '/dashboard';
   }
+  return nextPath;
+}
+
+/**
+ * GET /auth/providers
+ * Tells the client which Better Auth login providers are enabled.
+ */
+router.get('/auth/providers', (req, res) => {
+  res.json({
+    authProvider: 'better-auth',
+    emailPasswordEnabled: true,
+    googleEnabled: isGoogleAuthConfigured(),
+  });
 });
 
 /**
- * POST /auth/login
- * Authenticates a registered user by email and password and returns a signed JWT.
+ * GET /auth/oauth-success
+ * Same-origin OAuth bridge: exchanges Better Auth session cookie for a short-lived OTT
+ * and redirects cleanly to the frontend /oauth-callback route.
  */
-router.post('/auth/login', async (req, res, next) => {
+router.get('/auth/oauth-success', async (req, res) => {
+  const targetOrigin = resolveSafeClientOrigin(req.query.clientOrigin);
+  const nextPath = resolveSafeNextPath(req.query.next);
+
   try {
-    const { email, password } = req.body || {};
-    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
-      return res.status(400).json({ message: 'Email and password are required.' });
+    const sessionData = await getSessionFromNodeHeaders(req.headers);
+    if (!sessionData || !sessionData.user?.email) {
+      return res.redirect(
+        `${targetOrigin}/login?error=${encodeURIComponent('Google sign-in could not establish a session.')}`
+      );
     }
 
-    const users = getCollection('users');
-    const user = await users.findOne({ email: email.trim().toLowerCase() });
-    if (!user || !user.passwordHash) {
-      return res.status(401).json({ message: 'Invalid email or password.' });
+    const ottResult = await generateOneTimeTokenFromNodeHeaders(req.headers);
+    const ott = ottResult?.token;
+    if (!ott) {
+      return res.redirect(
+        `${targetOrigin}/login?error=${encodeURIComponent('Unable to issue Better Auth one-time token.')}`
+      );
     }
 
-    const isMatch = await bcrypt.compare(password, user.passwordHash);
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid email or password.' });
-    }
-
-    const safeUser = sanitizeUser(user);
-    const token = signUserToken(safeUser);
-
-    res.json({
-      message: 'Login successful!',
-      token,
-      user: safeUser,
-    });
+    const redirectUrl = new URL(`${targetOrigin}/oauth-callback`);
+    redirectUrl.searchParams.set('ott', ott);
+    redirectUrl.searchParams.set('next', nextPath);
+    return res.redirect(redirectUrl.toString());
   } catch (err) {
-    next(err);
+    return res.redirect(
+      `${targetOrigin}/login?error=${encodeURIComponent(err.message || 'Google sign-in failed.')}`
+    );
   }
 });
 
 /**
  * GET /auth/me
- * Returns the authenticated user's profile.
+ * Returns the authenticated user's profile hydrated from MongoDB.
  */
 router.get('/auth/me', verifyToken, (req, res) => {
   res.json(req.user);
