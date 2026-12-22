@@ -52,7 +52,11 @@ function serializeDoc(doc) {
 async function connectDB() {
   const cache = getCache();
   if (cache.activeDb) {
-    return { db: cache.activeDb, isLocalFallback: cache.usingLocalFallback };
+    return {
+      db: cache.activeDb,
+      client: cache.mongoClient,
+      isLocalFallback: cache.usingLocalFallback,
+    };
   }
   if (cache.connectPromise) {
     return cache.connectPromise;
@@ -96,7 +100,7 @@ async function connectDB() {
         cache.mongoClient = client;
         cache.activeDb = db;
         cache.usingLocalFallback = false;
-        return { db: cache.activeDb, isLocalFallback: false };
+        return { db: cache.activeDb, client: cache.mongoClient, isLocalFallback: false };
       } catch (err) {
         await client.close().catch(() => {});
         cache.mongoClient = null;
@@ -114,7 +118,7 @@ async function connectDB() {
     const { createLocalDatabase } = require('./localDb');
     cache.usingLocalFallback = true;
     cache.activeDb = createLocalDatabase();
-    return { db: cache.activeDb, isLocalFallback: true };
+    return { db: cache.activeDb, client: null, isLocalFallback: true };
   })();
 
   try {
