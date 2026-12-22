@@ -3,8 +3,8 @@ const { getCollection } = require('../config/db');
 const { VALID_BLOOD_GROUPS } = require('../config/constants');
 const {
   generateOneTimeTokenFromNodeHeaders,
+  getGoogleAuthInfo,
   getSessionFromNodeHeaders,
-  isGoogleAuthConfigured,
 } = require('../config/auth');
 const { verifyToken } = require('../middleware/auth');
 
@@ -55,10 +55,13 @@ function resolveSafeNextPath(nextPath) {
  * Tells the client which Better Auth login providers are enabled.
  */
 router.get('/auth/providers', (req, res) => {
+  const google = getGoogleAuthInfo();
   res.json({
     authProvider: 'better-auth',
     emailPasswordEnabled: true,
-    googleEnabled: isGoogleAuthConfigured(),
+    googleEnabled: google.enabled,
+    googleMode: google.mode,
+    googleClientId: google.clientId,
   });
 });
 

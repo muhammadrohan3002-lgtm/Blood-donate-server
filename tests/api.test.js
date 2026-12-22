@@ -49,6 +49,13 @@ async function runTests() {
     assert.equal(providers.status, 200);
     assert.equal(providers.data.authProvider, 'better-auth');
     assert.equal(providers.data.emailPasswordEnabled, true);
+    if (providers.data.googleEnabled) {
+      const badGoogleToken = await api('/api/auth/one-tap/callback', {
+        method: 'POST',
+        body: { idToken: 'invalid.jwt.token' },
+      });
+      assert.equal(badGoogleToken.status, 400);
+    }
 
     // 2. Better Auth email/password signup & login
     const ts = Date.now();

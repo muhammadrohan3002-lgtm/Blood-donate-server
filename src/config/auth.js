@@ -63,11 +63,21 @@ function getTrustedOrigins() {
   );
 }
 
+function getGoogleAuthInfo() {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  if (!clientId) {
+    return { enabled: false, mode: 'none', clientId: '' };
+  }
+  return {
+    enabled: true,
+    mode: clientSecret ? 'oauth-redirect' : 'one-tap',
+    clientId,
+  };
+}
+
 function isGoogleAuthConfigured() {
-  return Boolean(
-    (process.env.GOOGLE_CLIENT_ID || '').trim() &&
-      (process.env.GOOGLE_CLIENT_SECRET || '').trim()
-  );
+  return getGoogleAuthInfo().enabled;
 }
 
 function shouldUseCrossSiteCookies() {
@@ -99,7 +109,7 @@ async function initBetterAuth() {
       { betterAuth },
       { mongodbAdapter },
       { toNodeHandler, fromNodeHeaders },
-      { bearer, oneTimeToken },
+      { bearer, oneTap, oneTimeToken },
       { APIError, createAuthMiddleware },
     ] = await Promise.all([
       import('better-auth'),
@@ -229,7 +239,11 @@ async function initBetterAuth() {
           };
         }),
       },
-      plugins: [bearer(), oneTimeToken()],
+      plugins: [
+        bearer(),
+        oneTimeToken(),
+        ...(googleClientId ? [oneTap({ clientId: googleClientId })] : []),
+      ],
       ...(useCrossSiteCookies
         ? {
             advanced: {
@@ -294,5 +308,6 @@ module.exports = {
   getSessionFromNodeHeaders,
   generateOneTimeTokenFromNodeHeaders,
   isGoogleAuthConfigured,
+  getGoogleAuthInfo,
   getBetterAuthBaseUrl,
 };
