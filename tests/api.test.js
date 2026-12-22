@@ -279,7 +279,34 @@ async function runTests() {
     });
     assert.equal(delReq.status, 200);
 
-    // 9. Sign-out revokes session cleanly
+    // 9. OAuth bridge & Better Auth One-Time Token (OTT) exchange
+    const bridgeRes = await fetch(
+      `${baseUrl}/auth/oauth-success?clientOrigin=${encodeURIComponent('http://localhost:5174')}&next=${encodeURIComponent('/dashboard/profile')}`,
+      {
+        headers: { Authorization: `Bearer ${requesterToken}` },
+        redirect: 'manual',
+      }
+    );
+    assert.equal(bridgeRes.status, 302);
+    const bridgeLoc = new URL(bridgeRes.headers.get('location'));
+    assert.equal(bridgeLoc.pathname, '/oauth-callback');
+    assert.equal(bridgeLoc.searchParams.get('next'), '/dashboard/profile');
+    const ott = bridgeLoc.searchParams.get('ott');
+    assert.ok(ott);
+
+    const ottVerify = await api('/api/auth/one-time-token/verify', {
+      method: 'POST',
+      body: { token: ott },
+    });
+    assert.equal(ottVerify.status, 200);
+    const ottBearerToken = ottVerify.headers.get('set-auth-token');
+    assert.ok(ottBearerToken);
+
+    const ottMe = await api('/auth/me', { token: ottBearerToken });
+    assert.equal(ottMe.status, 200);
+    assert.equal(ottMe.data.email, requesterEmail);
+
+    // 10. Sign-out revokes session cleanly
     const signOutRes = await api('/api/auth/sign-out', {
       method: 'POST',
       token: requesterToken,
@@ -290,7 +317,7 @@ async function runTests() {
     const revokedMe = await api('/auth/me', { token: requesterToken });
     assert.equal(revokedMe.status, 401);
 
-    // 10. Vercel production filesystem guard
+    // 11. Vercel production filesystem guard
     const prodGuard = `
       const assert = require('node:assert/strict');
       const fs = require('node:fs');
