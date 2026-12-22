@@ -2,6 +2,12 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { connectDB, isLocalDbMode } = require('./config/db');
+const { router: authRoutes } = require('./routes/authRoutes');
+const userRoutes = require('./routes/userRoutes');
+const donorRoutes = require('./routes/donorRoutes');
+const donationRequestRoutes = require('./routes/donationRequestRoutes');
+const fundingRoutes = require('./routes/fundingRoutes');
+const statsRoutes = require('./routes/statsRoutes');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -80,6 +86,13 @@ app.get('/', (req, res) => {
 app.get('/health', (req, res) => {
   res.json({ ok: true, databaseMode: isLocalDbMode() ? 'local-fallback' : 'mongodb' });
 });
+
+app.use(authRoutes);
+app.use(userRoutes);
+app.use(donorRoutes);
+app.use(donationRequestRoutes);
+app.use(fundingRoutes);
+app.use(statsRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: `Route ${req.method} ${req.originalUrl} not found.` });
