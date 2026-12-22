@@ -1,0 +1,30 @@
+{
+  "name": "blood-donation-server",
+  "version": "1.0.0",
+  "description": "RedPulse – Blood Donation & Donor Management System REST API",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "make-admin": "node scripts/makeAdmin.js",
+    "test": "node tests/api.test.js"
+  },
+  "keywords": [
+    "blood-donation",
+    "mern",
+    "express",
+    "mongodb",
+    "stripe",
+    "jwt"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.3",
+    "mongodb": "^6.13.0",
+    "stripe": "^17.5.0"
+  }
+}
