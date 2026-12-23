@@ -2,7 +2,6 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { ObjectId } = require('mongodb');
 const { app, ensureReady } = require('../src/app');
 const { closeDB, getCollection, parseDbId } = require('../src/config/db');
 
@@ -24,113 +23,74 @@ async function runTests() {
         method: options.method || 'GET',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'http://localhost:5174',
           ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
       });
-      const text = await res.text();
-      let data = null;
-      try {
-        data = text ? JSON.parse(text) : null;
-      } catch {
-        data = text;
-      }
-      return { status: res.status, data, headers: res.headers };
+      const data = await res.json();
+      return { status: res.status, data };
     }
 
-    // 1. Health check & providers metadata
+    // 1. Health check
     const health = await api('/health');
     assert.equal(health.status, 200);
     assert.equal(health.data.ok, true);
-    assert.equal(health.data.auth, 'better-auth');
 
-    const providers = await api('/auth/providers');
-    assert.equal(providers.status, 200);
-    assert.equal(providers.data.authProvider, 'better-auth');
-    assert.equal(providers.data.emailPasswordEnabled, true);
-    if (providers.data.googleEnabled) {
-      const badGoogleToken = await api('/api/auth/one-tap/callback', {
-        method: 'POST',
-        body: { idToken: 'invalid.jwt.token' },
-      });
-      assert.equal(badGoogleToken.status, 400);
-    }
-
-    // 2. Better Auth email/password signup & login
+    // 2. Donor & second-donor registration + login (JWT + bcryptjs)
     const ts = Date.now();
     const requesterEmail = `req_${ts}@redpulse.test`;
     const helperEmail = `donor_${ts}@redpulse.test`;
     const adminEmail = `admin_${ts}@redpulse.test`;
     createdEmails.push(requesterEmail, helperEmail, adminEmail);
 
-    // Missing blood group should fail validation cleanly
-    const badSignup = await api('/api/auth/sign-up/email', {
-      method: 'POST',
-      body: {
-        name: 'Missing Group',
-        email: `bad_${ts}@redpulse.test`,
-        password: 'Password123',
-        district: 'Dhaka',
-        upazila: 'Mirpur',
-      },
-    });
-    assert.equal(badSignup.status, 400);
-
     for (const u of [
       { name: 'Requester User', email: requesterEmail, bloodGroup: 'O+', district: 'Dhaka', upazila: 'Dhanmondi' },
       { name: 'Volunteer Helper', email: helperEmail, bloodGroup: 'A+', district: 'Cumilla', upazila: 'Debidwar' },
       { name: 'Admin Account', email: adminEmail, bloodGroup: 'B+', district: 'Dhaka', upazila: 'Mirpur' },
     ]) {
-      const reg = await api('/api/auth/sign-up/email', {
+      const reg = await api('/auth/register', {
         method: 'POST',
         body: {
           ...u,
-          image: 'https://i.ibb.co/test-avatar.jpg',
+          avatar: 'https://i.ibb.co/test-avatar.jpg',
           password: 'Password123',
+          confirm_password: 'Password123',
         },
       });
-      assert.equal(reg.status, 200);
-      assert.equal(reg.data.token, null); // autoSignIn is disabled on email signup
+      assert.equal(reg.status, 201);
       assert.equal(reg.data.user.role, 'donor');
       assert.equal(reg.data.user.status, 'active');
+      assert.equal(reg.data.user.passwordHash, undefined);
     }
 
     // Promote adminEmail in DB like "Edit from database"
     await getCollection('users').updateOne({ email: adminEmail }, { $set: { role: 'admin' } });
 
-    const reqLogin = await api('/api/auth/sign-in/email', {
+    const reqLogin = await api('/auth/login', {
       method: 'POST',
       body: { email: requesterEmail, password: 'Password123' },
     });
     assert.equal(reqLogin.status, 200);
-    const requesterToken = reqLogin.headers.get('set-auth-token') || reqLogin.data.token;
-    assert.ok(requesterToken);
+    const requesterToken = reqLogin.data.token;
 
-    const helperLogin = await api('/api/auth/sign-in/email', {
+    const helperLogin = await api('/auth/login', {
       method: 'POST',
       body: { email: helperEmail, password: 'Password123' },
     });
-    const helperToken = helperLogin.headers.get('set-auth-token') || helperLogin.data.token;
-    assert.ok(helperToken);
+    const helperToken = helperLogin.data.token;
 
-    const adminLogin = await api('/api/auth/sign-in/email', {
+    const adminLogin = await api('/auth/login', {
       method: 'POST',
       body: { email: adminEmail, password: 'Password123' },
     });
-    const adminToken = adminLogin.headers.get('set-auth-token') || adminLogin.data.token;
     assert.equal(adminLogin.data.user.role, 'admin');
+    const adminToken = adminLogin.data.token;
 
-    // Verify Better Auth session endpoint & custom /auth/me hydration
-    const betterSession = await api('/api/auth/get-session', { token: requesterToken });
-    assert.equal(betterSession.status, 200);
-    assert.equal(betterSession.data.user.email, requesterEmail);
-
+    // 3. Profile fetch & update
     const me = await api('/auth/me', { token: requesterToken });
     assert.equal(me.status, 200);
     assert.equal(me.data.email, requesterEmail);
 
-    // 3. Profile update
     const updatedProfile = await api('/auth/profile', {
       method: 'PATCH',
       token: requesterToken,
@@ -168,7 +128,7 @@ async function runTests() {
     assert.equal(createReq.data.request.requesterEmail, requesterEmail);
 
     // Block requester via Admin API and verify creation is blocked (403)
-    const blockRes = await api(`/users/${reqLogin.data.user.id}/status`, {
+    const blockRes = await api(`/users/${reqLogin.data.user._id}/status`, {
       method: 'PATCH',
       token: adminToken,
       body: { status: 'blocked' },
@@ -194,7 +154,7 @@ async function runTests() {
     assert.equal(blockedCreate.status, 403);
 
     // Unblock requester
-    const unblockRes = await api(`/users/${reqLogin.data.user.id}/status`, {
+    const unblockRes = await api(`/users/${reqLogin.data.user._id}/status`, {
       method: 'PATCH',
       token: adminToken,
       body: { status: 'active' },
@@ -231,7 +191,7 @@ async function runTests() {
     assert.equal(doneRes.data.request.donationStatus, 'done');
 
     // 7. Admin promotes helper to Volunteer -> Volunteer can update status but cannot edit/delete/manage users
-    const makeVol = await api(`/users/${helperLogin.data.user.id}/role`, {
+    const makeVol = await api(`/users/${helperLogin.data.user._id}/role`, {
       method: 'PATCH',
       token: adminToken,
       body: { role: 'volunteer' },
@@ -293,45 +253,7 @@ async function runTests() {
     });
     assert.equal(delReq.status, 200);
 
-    // 9. OAuth bridge & Better Auth One-Time Token (OTT) exchange
-    const bridgeRes = await fetch(
-      `${baseUrl}/auth/oauth-success?clientOrigin=${encodeURIComponent('http://localhost:5174')}&next=${encodeURIComponent('/dashboard/profile')}`,
-      {
-        headers: { Authorization: `Bearer ${requesterToken}` },
-        redirect: 'manual',
-      }
-    );
-    assert.equal(bridgeRes.status, 302);
-    const bridgeLoc = new URL(bridgeRes.headers.get('location'));
-    assert.equal(bridgeLoc.pathname, '/oauth-callback');
-    assert.equal(bridgeLoc.searchParams.get('next'), '/dashboard/profile');
-    const ott = bridgeLoc.searchParams.get('ott');
-    assert.ok(ott);
-
-    const ottVerify = await api('/api/auth/one-time-token/verify', {
-      method: 'POST',
-      body: { token: ott },
-    });
-    assert.equal(ottVerify.status, 200);
-    const ottBearerToken = ottVerify.headers.get('set-auth-token');
-    assert.ok(ottBearerToken);
-
-    const ottMe = await api('/auth/me', { token: ottBearerToken });
-    assert.equal(ottMe.status, 200);
-    assert.equal(ottMe.data.email, requesterEmail);
-
-    // 10. Sign-out revokes session cleanly
-    const signOutRes = await api('/api/auth/sign-out', {
-      method: 'POST',
-      token: requesterToken,
-      body: {},
-    });
-    assert.equal(signOutRes.status, 200);
-
-    const revokedMe = await api('/auth/me', { token: requesterToken });
-    assert.equal(revokedMe.status, 401);
-
-    // 11. Vercel production filesystem guard
+    // 9. Vercel production filesystem guard
     const prodGuard = `
       const assert = require('node:assert/strict');
       const fs = require('node:fs');
@@ -347,23 +269,11 @@ async function runTests() {
       stdio: 'pipe',
     });
 
-    console.log('All RedPulse Blood Donation Better Auth integration tests passed!');
+    console.log('All RedPulse Blood Donation server integration tests passed!');
   } finally {
     try {
-      const usersCol = getCollection('users');
-      const accountsCol = getCollection('account');
-      const sessionsCol = getCollection('session');
       for (const email of createdEmails) {
-        const userDoc = await usersCol.findOne({ email }).catch(() => null);
-        if (userDoc?._id) {
-          const idCandidates = [userDoc._id, String(userDoc._id)];
-          if (ObjectId.isValid(String(userDoc._id))) {
-            idCandidates.push(new ObjectId(String(userDoc._id)));
-          }
-          await accountsCol.deleteMany({ userId: { $in: idCandidates } }).catch(() => {});
-          await sessionsCol.deleteMany({ userId: { $in: idCandidates } }).catch(() => {});
-          await usersCol.deleteOne({ _id: userDoc._id }).catch(() => {});
-        }
+        await getCollection('users').deleteOne({ email }).catch(() => {});
       }
       for (const rid of createdRequestIds) {
         await getCollection('donationRequests').deleteOne({ _id: parseDbId(rid) }).catch(() => {});
