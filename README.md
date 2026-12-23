@@ -1,5 +1,8 @@
 # RedPulse – Blood Donation Platform (Server)
 
+**Live API URL:** https://blood-donation-server-kappa-six.vercel.app  
+**Live Client URL:** https://blood-donation-client-blush-zeta.vercel.app
+
 Backend REST API for the **RedPulse** Blood Donation & Donor Management Platform built with Node.js, Express, MongoDB Atlas, JWT, bcryptjs, and Stripe.
 
 ## Key Features
