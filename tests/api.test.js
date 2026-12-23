@@ -238,6 +238,13 @@ async function runTests() {
     const fundsList = await api('/funds', { token: requesterToken });
     assert.equal(fundsList.status, 200);
 
+    const badCheckoutAmount = await api('/funds/create-checkout-session', {
+      method: 'POST',
+      token: requesterToken,
+      body: { amount: 0 },
+    });
+    assert.equal(badCheckoutAmount.status, 400);
+
     const contactEmail = `contact_${ts}@redpulse.test`;
     createdContactEmails.push(contactEmail);
     const contactRes = await api('/contacts', {
