@@ -44,6 +44,32 @@ function buildRequestTimeSeries(docs) {
 }
 
 /**
+ * GET /stats/public
+ * Public aggregate counters for homepage hero metrics (no PII).
+ */
+router.get('/stats/public', async (req, res, next) => {
+  try {
+    const usersCol = getCollection('users');
+    const requestsCol = getCollection('donationRequests');
+    const fundsCol = getCollection('funds');
+
+    const [activeDonors, totalRequests, aggFunds] = await Promise.all([
+      usersCol.countDocuments({ role: 'donor', status: 'active' }),
+      requestsCol.countDocuments({}),
+      fundsCol.aggregate([{ $group: { _id: null, totalAmount: { $sum: '$amount' } } }]).toArray(),
+    ]);
+
+    res.json({
+      activeDonors,
+      totalRequests,
+      totalFunding: Number((aggFunds[0]?.totalAmount || 0).toFixed(2)),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * GET /stats/overview
  * Admin & Volunteer dashboard totals and daily/weekly/monthly request charts.
  */

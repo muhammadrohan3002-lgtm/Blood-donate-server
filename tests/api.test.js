@@ -260,7 +260,14 @@ async function runTests() {
     assert.equal(volStatusUpdate.status, 200);
     assert.equal(volStatusUpdate.data.request.donationStatus, 'canceled');
 
-    // 8. Admin Stats Overview + Charts + Funding list + Contact Us
+    // 8. Public Homepage Stats + Admin Stats Overview + Charts + Funding list + Contact Us
+    const publicStats = await api('/stats/public');
+    assert.equal(publicStats.status, 200);
+    assert.equal(typeof publicStats.data.activeDonors, 'number');
+    assert.equal(typeof publicStats.data.totalFunding, 'number');
+    assert.equal(typeof publicStats.data.totalRequests, 'number');
+    assert.ok(publicStats.data.totalRequests >= 1);
+
     const overview = await api('/stats/overview', { token: adminToken });
     assert.equal(overview.status, 200);
     assert.ok(overview.data.totalUsers >= 3);
