@@ -32,7 +32,17 @@ function resolveClientOrigin(req) {
   if (configured.includes(originHeader)) return originHeader;
   if (/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(originHeader)) return originHeader;
   if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(originHeader)) return originHeader;
+  if (/^https:\/\/[a-z0-9-]+\.github\.io$/i.test(originHeader)) return originHeader;
   return fallback;
+}
+
+function resolveReturnBasePath(req) {
+  const raw = typeof req.body?.returnBasePath === 'string' ? req.body.returnBasePath.trim() : '';
+  if (!raw || raw === '/') return '';
+  if (/^\/[a-zA-Z0-9/_-]+$/.test(raw.replace(/\/+$/, ''))) {
+    return raw.replace(/\/+$/, '');
+  }
+  return '';
 }
 
 /**
@@ -90,6 +100,7 @@ router.post('/funds/create-checkout-session', verifyToken, async (req, res, next
     }
 
     const clientOrigin = resolveClientOrigin(req);
+    const returnBasePath = resolveReturnBasePath(req);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer_email: req.user.email,
@@ -110,8 +121,8 @@ router.post('/funds/create-checkout-session', verifyToken, async (req, res, next
         donorEmail: req.user.email,
         donorName: req.user.name,
       },
-      success_url: `${clientOrigin}/funding?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${clientOrigin}/funding?canceled=true`,
+      success_url: `${clientOrigin}${returnBasePath}/funding?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${clientOrigin}${returnBasePath}/funding?canceled=true`,
     });
 
     res.json({

@@ -34,6 +34,9 @@ const corsOptions = {
     if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalizedOrigin)) {
       return callback(null, true);
     }
+    if (/^https:\/\/[a-z0-9-]+\.github\.io$/i.test(normalizedOrigin)) {
+      return callback(null, true);
+    }
     const corsError = new Error('Not allowed by CORS');
     corsError.status = 403;
     return callback(corsError);
